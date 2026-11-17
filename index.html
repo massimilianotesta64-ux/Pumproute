@@ -385,6 +385,7 @@ const S = {
   watchId: null, wakeLock: null, sim: null,
   trafficOn: false, lastTrafficCheck: 0, pendingFaster: null,
   fuelReq: 0,
+  anim: {},
 };
 const $ = id => document.getElementById(id);
 
@@ -1304,6 +1305,7 @@ function cancelRoutes() {
 // Navigation engine
 // =====================================================================
 async function startNav() {
+  S.anim = {};
   const r = S.routes[S.sel]; if (!r) return;
   S.active = r; S.via = null; S.viaReached = false;
   resetProgress();
@@ -1319,9 +1321,45 @@ async function startNav() {
   if (P.sim) startSim();
   if (S.pos) navTick(Object.assign({}, S.pos, { t: Date.now() })); else renderBanner();
 }
-function resetProgress() { S.lastIdx = 0; S.along = 0; S.offCount = 0; S.stepIdx = -1; S.spoken = {}; S.lastFuelCalc = 0; }
+function resetProgress() { S.lastIdx = 0; S.along = 0; S.offCount = 0; S.stepIdx = -1; S.spoken = {}; S.lastFuelCalc = 0; S.anim.reset = true; }
+// ---------- smooth movement between GPS fixes (~1 per second) ----------
+// The arrow glides along the road at your current speed, gently corrected by each new fix.
+function angleLerp(a, b, t) { const d = ((b - a + 540) % 360) - 180; return (a + d * t + 360) % 360; }
+function startAnim() { if (!S.anim.running) { S.anim.running = true; S.anim.last = performance.now(); requestAnimationFrame(animFrame); } }
+function animFrame(now) {
+  const A = S.anim, r = S.active;
+  if (S.mode !== 'nav' || !r || !A.raw) { A.running = false; return; }
+  const dt = Math.min(0.25, (now - A.last) / 1000); A.last = now;
+  let lat, lon, brg;
+  if (A.onRoute) {
+    // where we should be now: last fix + speed x time since it (max 2 s of prediction)
+    const predicted = A.target + A.speed * Math.min(2, (now - A.fixT) / 1000);
+    A.along += A.speed * dt;                                  // keep moving at road speed…
+    A.along += (predicted - A.along) * Math.min(1, dt * 2.5); // …and drift gently onto the prediction
+    A.along = Math.max(0, Math.min(r.len, A.along));
+    const p = pointAt(r, A.along), ahead = pointAt(r, A.along + 25);
+    lat = p.lat; lon = p.lon;
+    const want = bearing(p.lat, p.lon, ahead.lat, ahead.lon);
+    A.brg = A.brg == null ? want : angleLerp(A.brg, want, Math.min(1, dt * 3));
+    brg = A.brg;
+  } else { // off the route: follow the raw GPS, still eased
+    A.lat = A.lat == null ? A.raw.lat : A.lat + (A.raw.lat - A.lat) * Math.min(1, dt * 4);
+    A.lon = A.lon == null ? A.raw.lon : A.lon + (A.raw.lon - A.lon) * Math.min(1, dt * 4);
+    lat = A.lat; lon = A.lon;
+    A.brg = A.brg == null ? A.raw.brg : angleLerp(A.brg, A.raw.brg, Math.min(1, dt * 3)); brg = A.brg;
+  }
+  if (A.onRoute) { A.lat = lat; A.lon = lon; }
+  updatePuck(lat, lon); if (puckMarker) puckMarker.setRotation(brg);
+  if (S.follow) {
+    A.zoom = A.zoom == null ? A.zoomTarget : A.zoom + (A.zoomTarget - A.zoom) * Math.min(1, dt * 0.8);
+    A.pitch = P.tilt ? 55 : 0;
+    map.jumpTo({ center: [lon, lat], bearing: brg, pitch: A.pitch, zoom: A.zoom,
+      padding: { top: Math.round(innerHeight * 0.38), bottom: 90, left: 0, right: 0 } });
+  }
+  requestAnimationFrame(animFrame);
+}
 function endNav(arrived) {
-  stopSim(); releaseWake();
+  stopSim(); releaseWake(); S.anim = {};
   S.active = null; S.via = null;
   setPuckNav(false); trafficTiles(false);
   cancelRoutes();
@@ -1345,21 +1383,21 @@ function navTick(f) {
   const useSnap = onRoute && sn.d < 30;
   const lat = useSnap ? sn.lat : f.lat, lon = useSnap ? sn.lon : f.lon;
   const brg = onRoute ? sn.brg : (f.heading != null && !isNaN(f.heading) ? f.heading : (map.getBearing() + 360) % 360);
-  updatePuck(lat, lon);
-  if (puckMarker) puckMarker.setRotation(brg);
   const mph = Math.max(0, (f.speed || 0) * 2.23694);
   $('spd').textContent = Math.round(mph);
-  if (S.follow) {
-    const z = mph > 55 ? 15.2 : mph > 35 ? 16 : 16.8;
-    map.easeTo({ center: [lon, lat], bearing: brg, pitch: P.tilt ? 55 : 0, zoom: z, duration: 900, easing: t => t,
-      padding: { top: Math.round(innerHeight * 0.38), bottom: 90, left: 0, right: 0 } });
-  }
+  // hand the new fix to the smooth animation loop (it moves the arrow and camera every frame)
+  const A = S.anim;
+  A.onRoute = useSnap; A.target = S.along; A.speed = Math.max(0, f.speed || 0); A.fixT = performance.now();
+  A.raw = { lat, lon, brg }; A.zoomTarget = mph > 55 ? 15.2 : mph > 35 ? 16 : 16.8;
+  if (A.along == null || A.reset || Math.abs(A.along - S.along) > 400) { A.along = S.along; A.reset = false; }
+  startAnim();
 
   // --- off route → reroute ---
   if (!onRoute && S.offCount >= 3 && (f.acc || 0) < 60) { reroute(f); return; }
 
   // --- trimmed route line (only what's ahead) ---
-  setGeo('route', lineFeature([[lon, lat], ...r.coords.slice(S.lastIdx + 1)]));
+  { const cut = pointAt(r, Math.max(0, Math.min(S.along, S.anim.along ?? S.along) - 40));
+    setGeo('route', lineFeature([[cut.lon, cut.lat], ...r.coords.slice(cut.i + 1)])); }
   if (r.traffic.length) setGeo('traffic', trafficFeatures(r, S.lastIdx));
 
   // --- via station reached? ---
