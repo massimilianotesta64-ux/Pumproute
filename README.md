@@ -72,6 +72,16 @@ While driving, a chime and a short spoken tip announce a station 0.5–3 miles a
 At most one alert every 15 minutes, never over a turn instruction, each station only once per trip.
 Change the saving or switch alerts off in ⚙ Settings.
 
+## Break stops (food)
+
+After 1 h 30 min of driving, a chime and a spoken reminder suggest a break and a **☕ Break stops**
+button appears. It lists cafés, restaurants, fast food, pubs serving food and motorway services in the
+next ~30 miles, within your off-route distance, with **open places first, then the smallest detour**.
+Tap one for the exit to take and the way back to your route. A stop of 10 minutes or more resets the timer.
+Fuel stations with food on site show a ☕ badge; break stops next to a fuel station show "fuel here too".
+Places and opening hours come from OpenStreetMap (no ratings). The list is also reachable any time
+from the fuel list (pump button).
+
 ## 6. Test mode
 
 ⚙ Settings → *Test mode: simulate driving* moves the car along the route by itself

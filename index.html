@@ -137,6 +137,13 @@ input{font:inherit;color:inherit}
 #fuelCard .pump.dear{background:#fef7e0}
 #fuelCard .txt{flex:1;min-width:0;font-size:13px;line-height:1.35}
 #fuelCard .ln{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#btnBreak{position:fixed;right:calc(12px + var(--sar));z-index:15;height:44px;padding:0 14px 0 10px;border-radius:22px;background:#fff;box-shadow:var(--shadow);
+  display:flex;align-items:center;gap:6px;font-weight:500;color:#795548;font-size:14px}
+#btnBreak.pulse{animation:brk 1.2s ease-in-out 0s 5}
+@keyframes brk{50%{box-shadow:0 0 0 7px rgba(121,85,72,.3),var(--shadow)}}
+.foodchip{display:inline-block;font-size:11px;font-weight:500;color:#795548;background:#efebe9;border-radius:4px;padding:1px 5px;margin-left:4px;vertical-align:middle}
+.st .fi{width:40px;height:40px;border-radius:10px;background:#efebe9;display:grid;place-items:center;flex:none}
+.open-y{color:var(--green);font-weight:500}.open-n{color:var(--ink2)}
 #fuelCard.alert{animation:fuelpulse 1.2s ease-in-out 0s 6;box-shadow:0 0 0 3px #0b8043,var(--shadow)}
 @keyframes fuelpulse{50%{box-shadow:0 0 0 7px rgba(11,128,67,.35),var(--shadow)}}
 #fuelCard .ln .badge{font-size:10px;padding:1px 5px}
@@ -268,6 +275,7 @@ input{font:inherit;color:inherit}
 <button class="fab hidden" id="btnRecenter"><svg width="18" height="18" viewBox="0 0 24 24" fill="#1a73e8"><path d="M12 2 4.5 20.3l.7.7L12 18l6.8 3 .7-.7z"/></svg>Re-centre</button>
 
 <button id="fuelCard" class="hidden"></button>
+<button id="btnBreak" class="hidden" aria-label="Break stops ahead"><svg width="22" height="22" viewBox="0 0 24 24" fill="#795548"><path d="M2 21h18v-2H2zM20 8h-2V5h2zm0-5H4v10a4 4 0 0 0 4 4h6a4 4 0 0 0 4-4v-3h2a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2"/></svg><span>Break stops</span></button>
 
 <div id="navBottom" class="hidden">
   <button class="round end" id="btnEnd" aria-label="End route"><svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button>
@@ -284,7 +292,17 @@ input{font:inherit;color:inherit}
   <div class="row" style="justify-content:space-between"><h3 style="margin:0">Fuel ahead on your route</h3>
     <button class="icon-btn" data-close="fuelSheet"><svg width="22" height="22" viewBox="0 0 24 24" fill="#5f6368"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></div>
   <div id="fuelListNote" class="small muted" style="margin:4px 0 6px"></div>
+  <button class="btn btn-outline" id="btnFoodFromList" style="width:100%;height:38px;margin:4px 0 6px;color:#795548">☕ Show break stops (food) ahead</button>
   <div id="fuelList"></div>
+</div>
+
+<!-- Break stops list -->
+<div id="foodSheet" class="sheet hidden">
+  <div class="grab"></div>
+  <div class="row" style="justify-content:space-between"><h3 style="margin:0">Break stops ahead</h3>
+    <button class="icon-btn" data-close="foodSheet"><svg width="22" height="22" viewBox="0 0 24 24" fill="#5f6368"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></div>
+  <div id="foodNote" class="small muted" style="margin:4px 0 6px"></div>
+  <div id="foodList"></div>
 </div>
 
 <!-- Detour preview -->
@@ -361,7 +379,7 @@ const CFG = {
 };
 
 // ---------- Persistent prefs (per device) ----------
-const DEF = { fuelAlerts: true, alertP: 3, trafficLayer: true, satellite: false, fuel: 'E10', paid: '', radius: 3, voice: true, tolls: false, tilt: true, tomtom: '', feed: '', sim: false, simSpeed: 4 };
+const DEF = { breakAfterMin: 90, fuelAlerts: true, alertP: 3, trafficLayer: true, satellite: false, fuel: 'E10', paid: '', radius: 3, voice: true, tolls: false, tilt: true, tomtom: '', feed: '', sim: false, simSpeed: 4 };
 function loadPrefs() { try { return Object.assign({}, DEF, JSON.parse(localStorage.getItem('pumproute.prefs') || '{}')); } catch (e) { return Object.assign({}, DEF); } }
 function savePrefs() { try { localStorage.setItem('pumproute.prefs', JSON.stringify(P)); } catch (e) {} }
 const P = loadPrefs();
@@ -386,6 +404,7 @@ const S = {
   trafficOn: false, lastTrafficCheck: 0, pendingFaster: null,
   fuelReq: 0,
   anim: {},
+  food: new Map(), drive: { secs: 0 },
 };
 const $ = id => document.getElementById(id);
 
@@ -629,7 +648,7 @@ function normOSRM(r) {
       st.idx = nearestIdxForward(coords, st.loc, from); from = st.idx;
       if (st.type === 'arrive' && li < r.legs.length - 1) legEnds.push(st.idx);
       // keep the leg's own steps; drop the duplicated "depart" of a later leg (it's the station exit)
-      if (st.type === 'depart' && li > 0) { st.text = 'Leave the petrol station' + (st.road ? ' onto ' + st.road : ''); }
+      if (st.type === 'depart' && li > 0) { st.text = 'Set off again' + (st.road ? ' onto ' + st.road : ''); }
       steps.push(st);
     });
   });
@@ -1131,6 +1150,7 @@ function placeRecenter() {
   $('speed').style.top = top + 'px';
   $('btnRecenter').style.top = (top + 5) + 'px';
   $('btnLayers').style.top = (top + 7) + 'px';
+  $('btnBreak').style.top = (top + 62) + 'px';
 }
 try { new ResizeObserver(placeRecenter).observe($('navTop')); } catch (e) {}
 window.addEventListener('resize', placeRecenter);
@@ -1283,11 +1303,12 @@ async function refreshRouteFuel(r) {
     if (req !== S.fuelReq || S.mode !== 'routes') return;
     const list = stationsNear(r); S.routeStations = list;
     drawStationMarkers(list);
+    if (r._stationsLoaded) checkFoodAtStations(list.slice(0, 60));
     const box = $('fuelSum');
     if (!list.length) { box.innerHTML = r._stationsLoaded ? `No ${CFG.fuelShort[P.fuel]} stations found within ${P.radius} mi of this route yet…` : `<span class="spinner"></span> Finding petrol stations along this route…`; return; }
     const b = list[0];
     box.innerHTML = `<div class="row" style="justify-content:space-between;align-items:flex-start"><div><b>Cheapest ${CFG.fuelShort[P.fuel]} on this route</b>${demoBadge(b.st)}<br>
-      ${esc(b.st.brand)}${b.st.name ? ' · ' + esc(b.st.name) : ''}<br><span class="muted small">${fmtDist(b.along)} from start · ${fmtDist(b.d)} off route</span><br>${priceDiffHTML(b.price)}</div>
+      ${esc(b.st.brand)}${b.st.name ? ' · ' + esc(b.st.name) : ''}${foodChip(b.st)}<br><span class="muted small">${fmtDist(b.along)} from start · ${fmtDist(b.d)} off route</span><br>${priceDiffHTML(b.price)}</div>
       <div style="text-align:right"><div style="font-size:22px;font-weight:700;color:var(--green)">${fmtP(b.price)}p</div><div class="small muted">${list.length} stations</div></div></div>`;
   };
   render();
@@ -1305,7 +1326,7 @@ function cancelRoutes() {
 // Navigation engine
 // =====================================================================
 async function startNav() {
-  S.anim = {};
+  S.anim = {}; S.drive = { secs: 0 }; show('btnBreak', false);
   const r = S.routes[S.sel]; if (!r) return;
   S.active = r; S.via = null; S.viaReached = false;
   resetProgress();
@@ -1359,7 +1380,7 @@ function animFrame(now) {
   requestAnimationFrame(animFrame);
 }
 function endNav(arrived) {
-  stopSim(); releaseWake(); S.anim = {};
+  stopSim(); releaseWake(); S.anim = {}; show('btnBreak', false); show('foodSheet', false);
   S.active = null; S.via = null;
   setPuckNav(false); trafficTiles(false);
   cancelRoutes();
@@ -1385,6 +1406,7 @@ function navTick(f) {
   const brg = onRoute ? sn.brg : (f.heading != null && !isNaN(f.heading) ? f.heading : (map.getBearing() + 360) % 360);
   const mph = Math.max(0, (f.speed || 0) * 2.23694);
   $('spd').textContent = Math.round(mph);
+  trackDriving(f);
   // hand the new fix to the smooth animation loop (it moves the arrow and camera every frame)
   const A = S.anim;
   A.onRoute = useSnap; A.target = S.along; A.speed = Math.max(0, f.speed || 0); A.fixT = performance.now();
@@ -1402,7 +1424,7 @@ function navTick(f) {
 
   // --- via station reached? ---
   if (S.via && !S.viaReached && r.legEnds.length && S.along >= r.cum[r.legEnds[0]] - 40) {
-    S.viaReached = true; say(`You have arrived at ${S.via.brand}. When you're ready, follow the directions back to your route.`);
+    S.viaReached = true; say(`You have arrived at ${S.via.brand}. ${S.via.kind === 'food' ? 'Enjoy your break. ' : ''}When you're ready, follow the directions back to your route.`);
     toast(`At ${esc(S.via.brand)}. Directions back to your route continue when you leave.`);
   }
 
@@ -1515,7 +1537,7 @@ function updateFuelAhead(redraw) {
   const card = $('fuelCard');
   if (S.via && !S.viaReached) {
     card.innerHTML = `<div class="pump"><svg width="22" height="22" viewBox="0 0 24 24" fill="#0b8043"><path d="m19.77 7.23-3.72-3.72L15 4.56l2.11 2.11A2.5 2.5 0 0 0 17.5 11.5c.36 0 .69-.08 1-.21v7.21a1 1 0 0 1-2 0V14a2 2 0 0 0-2-2h-1V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v16h10v-7.5h1.5v5a2.5 2.5 0 0 0 5 0V9c0-.69-.28-1.32-.73-1.77M12 10H6V5h6z"/></svg></div>
-      <div class="txt"><div class="ln"><b>Heading to ${esc(S.via.brand)}</b></div><div class="ln">${r.legEnds.length ? fmtDist(Math.max(0, r.cum[r.legEnds[0]] - S.along)) + ' away' : 'On your way'}</div><div class="ln muted">Tap to cancel this stop</div></div><div class="price">${fmtP(S.via.prices[P.fuel])}</div>`;
+      <div class="txt"><div class="ln"><b>Heading to ${esc(S.via.brand)}</b></div><div class="ln">${r.legEnds.length ? fmtDist(Math.max(0, r.cum[r.legEnds[0]] - S.along)) + ' away' : 'On your way'}</div><div class="ln muted">Tap to cancel this stop</div></div>${S.via.kind === 'food' ? '<div class="pump" style="background:#efebe9">' + CUP_SVG + '</div>' : `<div class="price">${fmtP(S.via.prices[P.fuel])}</div>`}`;
     card.onclick = cancelVia; show('fuelCard', true); placeRecenter(); return;
   }
   if (!within.length) { show('fuelCard', false); return; }
@@ -1524,11 +1546,12 @@ function updateFuelAhead(redraw) {
   if (!pin) S.alertPin = null;
   const b = pin || within[0], paid = parseFloat(P.paid), dear = paid && b.price > paid;
   card.innerHTML = `<div class="pump ${dear ? 'dear' : ''}"><svg width="22" height="22" viewBox="0 0 24 24" fill="${dear ? '#f29900' : '#0b8043'}"><path d="m19.77 7.23-3.72-3.72L15 4.56l2.11 2.11A2.5 2.5 0 0 0 17.5 11.5c.36 0 .69-.08 1-.21v7.21a1 1 0 0 1-2 0V14a2 2 0 0 0-2-2h-1V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v16h10v-7.5h1.5v5a2.5 2.5 0 0 0 5 0V9c0-.69-.28-1.32-.73-1.77M12 10H6V5h6z"/></svg></div>
-    <div class="txt"><div class="ln"><b>${esc(b.st.brand)}</b>${demoBadge(b.st)}</div><div class="ln">In ${fmtDist(b.along - S.along)} · ${fmtDist(b.d)} off route</div><div class="ln">${shortDiffHTML(b.price) || (pin ? '<span class="diff save">Cheaper than other stations ahead</span>' : '<span class="muted">Cheapest in the next 40 mi</span>')}</div></div>
+    <div class="txt"><div class="ln"><b>${esc(b.st.brand)}</b>${demoBadge(b.st)}${foodChip(b.st)}</div><div class="ln">In ${fmtDist(b.along - S.along)} · ${fmtDist(b.d)} off route</div><div class="ln">${shortDiffHTML(b.price) || (pin ? '<span class="diff save">Cheaper than other stations ahead</span>' : '<span class="muted">Cheapest in the next 40 mi</span>')}</div></div>
     <div class="price ${dear ? 'dear' : ''}">${fmtP(b.price)}</div>`;
   card.onclick = () => previewDetour(b.st);
   show('fuelCard', true); placeRecenter();
   checkFuelAlert(within);
+  checkFoodAtStations(within.slice(0, 60));
 }
 function openFuelList() {
   const list = S.mode === 'nav' ? fuelAheadList() : S.routeStations;
@@ -1541,7 +1564,7 @@ function openFuelList() {
       const b = document.createElement('button'); b.className = 'st';
       const ahead = S.mode === 'nav' ? x.along - S.along : x.along;
       b.innerHTML = `<div class="p ${i === 0 ? 'best' : ''}">${fmtP(x.price)}p</div><div style="flex:1;min-width:0"><div class="n">${esc(x.st.brand)}${x.st.name ? ' <span class="muted" style="font-weight:400">· ' + esc(x.st.name) + '</span>' : ''}</div>
-        <div class="d">In ${fmtDist(ahead)} · ${fmtDist(x.d)} off route${x.st.motorway ? ' · motorway services' : ''}${x.st.updated && x.st.updated[P.fuel] ? ' · ' + ageText(x.st.updated[P.fuel]) : ''}</div>${priceDiffHTML(x.price)}</div>
+        <div class="d">In ${fmtDist(ahead)} · ${fmtDist(x.d)} off route${x.st.motorway ? ' · motorway services' : ''}${x.st.food ? ' · ☕ food on site' : ''}${x.st.updated && x.st.updated[P.fuel] ? ' · ' + ageText(x.st.updated[P.fuel]) : ''}</div>${priceDiffHTML(x.price)}</div>
         <svg width="20" height="20" viewBox="0 0 24 24" fill="#5f6368"><path d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>`;
       b.onclick = () => { show('fuelSheet', false); previewDetour(x.st); };
       box.appendChild(b);
@@ -1549,6 +1572,166 @@ function openFuelList() {
   }
   show('fuelSheet', true);
 }
+
+// =====================================================================
+// Break stops (food) — OpenStreetMap places near the road ahead
+// =====================================================================
+const CUP_SVG = '<svg width="22" height="22" viewBox="0 0 24 24" fill="#795548"><path d="M2 21h18v-2H2zM20 8h-2V5h2zm0-5H4v10a4 4 0 0 0 4 4h6a4 4 0 0 0 4-4v-3h2a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2"/></svg>';
+const FOOD_TYPES = { cafe: 'Café', restaurant: 'Restaurant', fast_food: 'Fast food', pub: 'Pub', food_court: 'Food court' };
+// --- simple opening_hours reader (covers the common OSM formats; anything unusual = "hours unknown") ---
+const OH_DAYS = { Su: 0, Mo: 1, Tu: 2, We: 3, Th: 4, Fr: 5, Sa: 6 };
+function ohDays(spec) {
+  const out = new Set();
+  for (const part of spec.split(',')) {
+    const m = part.trim().match(/^([A-Z][a-z])(?:-([A-Z][a-z]))?$/); if (!m || !(m[1] in OH_DAYS) || (m[2] && !(m[2] in OH_DAYS))) return null;
+    let a = OH_DAYS[m[1]]; const b = m[2] ? OH_DAYS[m[2]] : a;
+    for (let i = 0; i < 7; i++) { out.add(a); if (a === b) break; a = (a + 1) % 7; }
+  }
+  return out;
+}
+function ohMin(t) { const m = t.match(/^(\d{1,2}):(\d{2})$/); return m ? +m[1] * 60 + +m[2] : null; }
+function openState(oh, now = new Date()) {
+  if (!oh) return { open: null, text: 'Hours unknown' };
+  oh = oh.trim();
+  if (oh === '24/7') return { open: true, text: 'Open 24 hours' };
+  const R = {}; let anyDays = false;
+  for (let rule of oh.split(';')) {
+    rule = rule.trim(); if (!rule) continue;
+    if (/^(PH|SH)\b/.test(rule)) continue;
+    const m = rule.match(/^((?:[A-Z][a-z](?:-[A-Z][a-z])?)(?:\s*,\s*[A-Z][a-z](?:-[A-Z][a-z])?)*)?\s*(.*)$/);
+    if (!m) return { open: null, text: 'Hours unknown' };
+    let days = m[1] ? ohDays(m[1].replace(/\s+/g, '')) : new Set([0, 1, 2, 3, 4, 5, 6]);
+    if (!days) return { open: null, text: 'Hours unknown' };
+    if (m[1]) anyDays = true;
+    const t = m[2].replace(/\s*,\s*PH.*$/, '').trim();
+    let ranges;
+    if (t === 'off' || t === 'closed') ranges = [];
+    else if (t === '24/7' || t === '00:00-24:00') ranges = [[0, 1440]];
+    else {
+      ranges = [];
+      for (const span of t.split(',')) {
+        const mm = span.trim().replace(/\+$/, '').match(/^(\d{1,2}:\d{2})-(\d{1,2}:\d{2})$/);
+        if (!mm) return { open: null, text: 'Hours unknown' };
+        ranges.push([ohMin(mm[1]), ohMin(mm[2])]);
+      }
+    }
+    for (const d of days) R[d] = ranges;
+  }
+  const day = now.getDay(), prev = (day + 6) % 7, mins = now.getHours() * 60 + now.getMinutes();
+  const today = [];
+  for (const [a, b] of R[day] || []) { if (b > a) today.push([a, b]); else today.push([a, 1440]); }
+  for (const [a, b] of R[prev] || []) if (b <= a && b > 0) today.push([0, b]);   // overnight from yesterday
+  if (R[day] === undefined && !today.length && !anyDays) return { open: null, text: 'Hours unknown' };
+  const hhmm = x => (x >= 1440 ? '00:00' : String(Math.floor(x / 60)).padStart(2, '0') + ':' + String(x % 60).padStart(2, '0'));
+  const cur = today.find(([a, b]) => mins >= a && mins < b);
+  if (cur) return { open: true, text: cur[1] >= 1440 && (R[(day + 1) % 7] || []).some(([a]) => a === 0) ? 'Open past midnight' : 'Open until ' + hhmm(cur[1]) };
+  const next = today.filter(([a]) => a > mins).sort((x, y) => x[0] - y[0])[0];
+  return { open: false, text: next ? 'Closed · opens ' + hhmm(next[0]) : 'Closed now' };
+}
+function normFood(el) {
+  const t = el.tags || {}; const lat = el.lat ?? el.center?.lat, lon = el.lon ?? el.center?.lon; if (lat == null) return null;
+  const isServices = t.highway === 'services';
+  const type = isServices ? 'Motorway services' : FOOD_TYPES[t.amenity];
+  if (!type) return null;
+  if (t.amenity === 'pub' && t.food === 'no') return null;
+  const name = t.name || t.brand || type;
+  return { id: 'food' + el.type[0] + el.id, kind: 'food', lat, lon, brand: name, name: '', type, services: isServices,
+    cuisine: (t.cuisine || '').split(';')[0].replace(/_/g, ' '), hours: t.opening_hours || '' };
+}
+function foodQuery(ptsLL, radius) {
+  return `[out:json][timeout:25];(nwr["amenity"~"^(cafe|restaurant|fast_food|pub|food_court)$"](around:${radius},${ptsLL});nwr["highway"="services"](around:${radius},${ptsLL}););out center tags 500;`;
+}
+async function loadFoodAhead(r, from, to) {
+  r._foodSeg = r._foodSeg || new Set();
+  const key = Math.floor(from / 16000) + ':' + Math.ceil(to / 16000) + ':' + P.radius;
+  if (r._foodSeg.has(key)) return; r._foodSeg.add(key);
+  const pts = []; for (let a = from; a <= to; a += 1500) pts.push(pointAt(r, a)); pts.push(pointAt(r, to));
+  const radius = Math.round(P.radius * 1609 + 200);
+  try {
+    for (let i = 0; i < pts.length; i += 59) {
+      const ll = pts.slice(i, i + 60).map(p => p.lat.toFixed(5) + ',' + p.lon.toFixed(5)).join(',');
+      const j = await overpass(foodQuery(ll, radius));
+      for (const el of j.elements || []) { const f = normFood(el); if (f) S.food.set(f.id, f); }
+    }
+  } catch (e) { r._foodSeg.delete(key); throw e; }
+}
+function fuelNear(place, m = 150) {
+  for (const st of S.stations.values()) if (Math.abs(st.lat - place.lat) < 0.002 && hav(st.lat, st.lon, place.lat, place.lon) <= m) return st;
+  return null;
+}
+function foodAhead(r, from, to) {
+  const lim = P.radius * 1609.344, out = [];
+  for (const f of S.food.values()) {
+    const sn = snapGlobal(r, f.lat, f.lon);
+    if (sn.d > lim || sn.along < from + 300 || sn.along > to) continue;
+    const st = openState(f.hours);
+    out.push({ f, d: sn.d, along: sn.along, open: f.services && st.open === null ? true : st.open, openText: f.services && st.open === null ? 'Usually open 24 hours' : st.text, fuel: f.services || !!fuelNear(f) });
+  }
+  const rank = o => (o === true ? 0 : o === null ? 1 : 2);
+  // open places first, then the smallest detour (ratings would slot in here)
+  return out.sort((a, b) => rank(a.open) - rank(b.open) || a.d - b.d || a.along - b.along);
+}
+async function openFoodList() {
+  const r = S.mode === 'nav' ? S.active : S.routes[S.sel]; if (!r) return;
+  show('fuelSheet', false); show('detourSheet', false);
+  $('btnBreak').classList.remove('pulse');
+  const from = S.mode === 'nav' ? S.along : 0, to = Math.min(r.len, from + 30 * 1609);
+  const box = $('foodList');
+  $('foodNote').innerHTML = `Places to eat or drink in the next ${fmtDist(to - from)} within ${P.radius} mi of your route. Open places first, then the smallest detour.`;
+  box.innerHTML = `<div class="row" style="padding:14px 0"><span class="spinner"></span><span class="muted">Finding cafés and restaurants ahead…</span></div>`;
+  show('foodSheet', true);
+  try { await loadFoodAhead(r, from, to); }
+  catch (e) { box.innerHTML = `<div class="muted" style="padding:16px 0">Couldn't load places just now. Check your signal and try again.</div>`; return; }
+  const list = foodAhead(r, S.mode === 'nav' ? S.along : 0, to);
+  if (!list.length) { box.innerHTML = `<div class="muted" style="padding:16px 0">No places to eat found within ${P.radius} mi of the road in the next ${fmtDist(to - from)}.</div>`; return; }
+  box.innerHTML = '';
+  list.slice(0, 15).forEach(x => {
+    const b = document.createElement('button'); b.className = 'st';
+    const ahead = x.along - (S.mode === 'nav' ? S.along : 0);
+    b.innerHTML = `<div class="fi">${CUP_SVG}</div><div style="flex:1;min-width:0"><div class="n">${esc(x.f.brand)}</div>
+      <div class="d">${esc(x.f.type)}${x.f.cuisine ? ' · ' + esc(x.f.cuisine) : ''} · in ${fmtDist(ahead)} · ${fmtDist(x.d)} off route</div>
+      <div class="d"><span class="${x.open ? 'open-y' : 'open-n'}">${esc(x.openText)}</span>${x.fuel ? '<span class="foodchip">⛽ fuel here too</span>' : ''}</div></div>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="#5f6368"><path d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>`;
+    b.onclick = () => { show('foodSheet', false); previewDetour(x.f); };
+    box.appendChild(b);
+  });
+}
+// --- driving time → break suggestion after 1 h 30 ---
+function trackDriving(f) {
+  const D = S.drive, now = f.t || Date.now();
+  if (D.lastT) {
+    const dt = Math.min(5, Math.max(0, (now - D.lastT) / 1000));
+    if ((f.speed || 0) > 3) { D.secs += dt; D.stillSince = null; }
+    else { D.stillSince = D.stillSince || now; if (now - D.stillSince > 10 * 60e3) { D.secs = 0; D.prompted = false; show('btnBreak', false); } } // a 10-min stop counts as a break
+  }
+  D.lastT = now;
+  if (!D.prompted && D.secs >= (P.breakAfterMin || 90) * 60) {
+    D.prompted = true;
+    show('btnBreak', true); placeRecenter(); $('btnBreak').classList.add('pulse');
+    chime();
+    setTimeout(() => say(`You've been driving for ${spokenDur(D.secs)}. Time to think about a break. Tap the coffee button for places to stop ahead.`, true), 700);
+  }
+}
+// --- "food on site" for fuel stations (motorway services, or a café/restaurant within ~120 m) ---
+async function checkFoodAtStations(list) {
+  if (S._foodChk) return;
+  const todo = list.map(x => x.st).filter(st => st.food === undefined).slice(0, 120);
+  if (!todo.length) return;
+  todo.forEach(st => { if (st.motorway) st.food = true; });
+  const q = todo.filter(st => st.food === undefined);
+  if (!q.length) return;
+  S._foodChk = true;
+  try {
+    const parts = q.map(st => `nwr["amenity"~"^(cafe|restaurant|fast_food|food_court)$"](around:120,${st.lat.toFixed(5)},${st.lon.toFixed(5)});`).join('');
+    const j = await overpass(`[out:json][timeout:25];(${parts});out center tags;`);
+    const foods = (j.elements || []).map(normFood).filter(Boolean);
+    foods.forEach(f => S.food.set(f.id, f));
+    q.forEach(st => { st.food = foods.some(f => hav(st.lat, st.lon, f.lat, f.lon) <= 120); });
+  } catch (e) { console.warn('food check failed', e); }
+  S._foodChk = false;
+  if (S.mode === 'nav') updateFuelAhead(); else if (S.mode === 'routes' && S.routes[S.sel]) refreshRouteFuel(S.routes[S.sel]);
+}
+function foodChip(st) { return st && st.food ? '<span class="foodchip">☕ food</span>' : ''; }
 
 // =====================================================================
 // Detour: how to get to the station, and back to the route
@@ -1560,7 +1743,7 @@ async function previewDetour(st) {
   const from = S.mode === 'nav' && S.pos ? { lat: S.pos.lat, lon: S.pos.lon } : S.origin;
   const baseAlong = S.mode === 'nav' ? S.along : 0;
   const body = $('detourBody');
-  body.innerHTML = `<div class="row"><span class="spinner"></span><span>Working out the detour to ${esc(st.brand)}…</span></div>`;
+  body.innerHTML = `<div class="row"><span class="spinner"></span><span>Working out the detour to ${esc(st.brand)}…</span></div>`; show('foodSheet', false);
   show('detourSheet', true);
   let det;
   try { det = (await getRoutes([from, { lat: st.lat, lon: st.lon }, S.dest], false))[0]; }
@@ -1583,12 +1766,27 @@ async function previewDetour(st) {
   const rj = det.coords[rejoinIdx], rjSnap = snapGlobal(base, rj[1], rj[0]);
   let rejoinRoad = ''; for (let j = base.steps.length - 1; j >= 0; j--) if (base.steps[j].along <= rjSnap.along + 5 && base.steps[j].road) { rejoinRoad = base.steps[j].road; break; }
   const exitStep = toSteps.find(s => s.isExit) || toSteps[0];
-  const price = st.prices[P.fuel];
+  const isFood = st.kind === 'food', price = isFood ? null : st.prices[P.fuel];
+  const fs = isFood ? (st.services && !st.hours ? { open: true, text: 'Usually open 24 hours' } : openState(st.hours)) : null;
+  const foodFuel = isFood && (st.services || fuelNear(st));
   const stepLi = (s, key, offAlong) => `<li class="${key ? 'key' : ''}">${arrowSVG(s.kind, 'currentColor')}<div>${esc(s.text)}<div class="sd">${offAlong != null ? 'in ' + fmtDist(Math.max(0, s.along - offAlong)) : ''}</div></div></li>`;
   const ahead = det.cum[legEnd];
-  body.innerHTML = `
+  const head = isFood ? `
     <div class="row" style="justify-content:space-between;align-items:flex-start">
-      <div style="min-width:0"><h3 style="margin:0 0 2px">${esc(st.brand)}${demoBadge(st)}</h3>
+      <div style="min-width:0"><h3 style="margin:0 0 2px">${esc(st.brand)}</h3>
+      <div class="small muted">${esc(st.type)}${st.cuisine ? ' · ' + esc(st.cuisine) : ''}</div>
+      <div class="small"><span class="${fs.open ? 'open-y' : 'open-n'}">${esc(fs.text)}</span>${foodFuel ? '<span class="foodchip">⛽ fuel here too</span>' : ''}</div></div>
+      <div class="fi" style="width:48px;height:48px;border-radius:12px;background:#efebe9;display:grid;place-items:center">${CUP_SVG}</div>
+    </div>` : '';
+  body.innerHTML = isFood ? head + `
+    <div class="kv"><div><b>${fmtDist(ahead)}</b><span>to get there</span></div><div><b>+${fmtDur(extraS)}</b><span>extra driving (plus your break)</span></div><div><b>+${fmtDist(extraM)}</b><span>extra distance</span></div></div>
+    ${exitStep ? `<div class="sec">How to get there</div><ul class="steps">${toSteps.slice(0, 8).map(s => stepLi(s, s === exitStep, det.cum[0])).join('')}<li>${arrowSVG('waypoint', 'currentColor')}<div><b>Arrive at ${esc(st.brand)}</b></div></li></ul>` : ''}
+    <div class="sec">Back to your route</div>
+    <ul class="steps">${backSteps.slice(0, 8).map(s => stepLi(s, false, det.cum[legEnd])).join('')}
+      <li class="key">${arrowSVG('merge', 'currentColor')}<div><b>Rejoin ${esc(rejoinRoad || 'your route')}</b> and carry on to ${esc(S.dest.label)}<div class="sd">${fmtDist(Math.max(0, det.cum[rejoinIdx] - det.cum[legEnd]))} after leaving</div></div></li></ul>
+    <div class="actions"><button class="btn btn-outline" id="dtCancel">Not now</button><button class="btn btn-green" id="dtGo" style="background:#795548">${S.mode === 'nav' ? 'Stop here' : 'Add stop & start'}</button></div>` : `
+    <div class="row" style="justify-content:space-between;align-items:flex-start">
+      <div style="min-width:0"><h3 style="margin:0 0 2px">${esc(st.brand)}${demoBadge(st)}${foodChip(st)}</h3>
       <div class="small muted">${esc([st.name, st.addr].filter(Boolean).join(' · '))}</div>
       ${st.updated && st.updated[P.fuel] ? `<div class="small muted">Price ${ageText(st.updated[P.fuel])}</div>` : ''}
       ${priceDiffHTML(price)}</div>
@@ -1697,6 +1895,8 @@ function wire() {
   $('btnEnd').onclick = () => { say('Route ended.'); endNav(false); };
   $('btnMute').onclick = () => { P.voice = !P.voice; savePrefs(); muteIcon(); if (P.voice) say('Voice guidance on.'); else try { speechSynthesis.cancel(); } catch (e) {} };
   $('btnFuelList').onclick = openFuelList;
+  $('btnBreak').onclick = openFoodList;
+  $('btnFoodFromList').onclick = openFoodList;
   $('btnTraffic').onclick = () => { S.trafficOn = !S.trafficOn; P.trafficLayer = S.trafficOn; savePrefs(); toast(S.trafficOn ? 'Traffic shown on the map' : 'Traffic hidden from the map', null, 2000); trafficTiles(S.trafficOn); $('btnTraffic').classList.toggle('on', S.trafficOn); };
   $('btnOverview').onclick = () => { if (!S.active) return; S.follow = false; show('btnRecenter', true); fitCoords(S.active.coords.slice(S.lastIdx), { top: 170, bottom: 120, left: 40, right: 40 }); };
   $('btnRecenter').onclick = () => { S.follow = true; show('btnRecenter', false); if (S.pos) navTick(Object.assign({}, S.pos)); };
